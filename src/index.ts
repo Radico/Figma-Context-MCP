@@ -1,6 +1,26 @@
-// Re-export the server and its types
-export { createServer } from "./mcp.js";
-export type { SimplifiedDesign } from "./services/simplify-node-response.js";
-export type { FigmaService } from "./services/figma.js";
-export { getServerConfig } from "./config.js";
-export { startServer } from "./cli.js";
+// Re-export extractor types only
+export type { SimplifiedDesign } from "./extractors/types.js";
+
+// Flexible extractor system
+export type {
+  ExtractorFn,
+  TraversalContext,
+  TraversalOptions,
+  GlobalVars,
+  StyleTypes,
+} from "./extractors/index.js";
+
+export {
+  extractFromDesign,
+  simplifyRawFigmaObject,
+  layoutExtractor,
+  textExtractor,
+  visualsExtractor,
+  componentExtractor,
+  allExtractors,
+  layoutAndText,
+  contentOnly,
+  visualsOnly,
+  layoutOnly,
+  collapseSvgContainers,
+} from "./extractors/index.js";

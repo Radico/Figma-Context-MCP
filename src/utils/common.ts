@@ -1,19 +1,7 @@
 import fs from "fs";
 import path from "path";
-
-import type { Paint, RGBA } from "@figma/rest-api-spec";
-import type {
-  CSSHexColor,
-  CSSRGBAColor,
-  SimplifiedFill,
-} from "~/services/simplify-node-response.js";
-
-export type StyleId = `${string}_${string}` & { __brand: "StyleId" };
-
-export interface ColorValue {
-  hex: CSSHexColor;
-  opacity: number;
-}
+import { tagError } from "~/utils/error-meta.js";
+import { isWithin } from "~/utils/local-path.js";
 
 /**
  * Download Figma image and save it locally
@@ -34,8 +22,12 @@ export async function downloadFigmaImage(
       fs.mkdirSync(localPath, { recursive: true });
     }
 
-    // Build the complete file path
-    const fullPath = path.join(localPath, fileName);
+    const fullPath = path.resolve(path.join(localPath, fileName));
+    if (!isWithin(localPath, fullPath)) {
+      tagError(new Error(`File path escapes target directory: ${fileName}`), {
+        category: "invalid_input",
+      });
+    }
 
     // Use fetch to download the image
     const response = await fetch(imageUrl, {
@@ -43,7 +35,9 @@ export async function downloadFigmaImage(
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to download image: ${response.statusText}`);
+      tagError(new Error(`Failed to download image: ${response.statusText}`), {
+        category: "image_download",
+      });
     }
 
     // Create write stream
@@ -52,7 +46,7 @@ export async function downloadFigmaImage(
     // Get the response as a readable stream and pipe it to the file
     const reader = response.body?.getReader();
     if (!reader) {
-      throw new Error("Failed to get response body");
+      tagError(new Error("Failed to get response body"), { category: "image_download" });
     }
 
     return new Promise((resolve, reject) => {
@@ -67,13 +61,17 @@ export async function downloadFigmaImage(
             }
             writer.write(value);
           }
-          resolve(fullPath);
         } catch (err) {
           writer.end();
           fs.unlink(fullPath, () => {});
           reject(err);
         }
       };
+
+      // Resolve only when the stream is fully written
+      writer.on("finish", () => {
+        resolve(fullPath);
+      });
 
       writer.on("error", (err) => {
         reader.cancel();
@@ -85,7 +83,7 @@ export async function downloadFigmaImage(
     });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    throw new Error(`Error downloading image: ${errorMessage}`);
+    throw new Error(`Error downloading image: ${errorMessage}`, { cause: error });
   }
 }
 
@@ -130,87 +128,6 @@ export function removeEmptyKeys<T>(input: T): T {
   }
 
   return result;
-}
-
-/**
- * Convert hex color value and opacity to rgba format
- * @param hex - Hexadecimal color value (e.g., "#FF0000" or "#F00")
- * @param opacity - Opacity value (0-1)
- * @returns Color string in rgba format
- */
-export function hexToRgba(hex: string, opacity: number = 1): string {
-  // Remove possible # prefix
-  hex = hex.replace("#", "");
-
-  // Handle shorthand hex values (e.g., #FFF)
-  if (hex.length === 3) {
-    hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-  }
-
-  // Convert hex to RGB values
-  const r = parseInt(hex.substring(0, 2), 16);
-  const g = parseInt(hex.substring(2, 4), 16);
-  const b = parseInt(hex.substring(4, 6), 16);
-
-  // Ensure opacity is in the 0-1 range
-  const validOpacity = Math.min(Math.max(opacity, 0), 1);
-
-  return `rgba(${r}, ${g}, ${b}, ${validOpacity})`;
-}
-
-/**
- * Convert color from RGBA to { hex, opacity }
- *
- * @param color - The color to convert, including alpha channel
- * @param opacity - The opacity of the color, if not included in alpha channel
- * @returns The converted color
- **/
-export function convertColor(color: RGBA, opacity = 1): ColorValue {
-  const r = Math.round(color.r * 255);
-  const g = Math.round(color.g * 255);
-  const b = Math.round(color.b * 255);
-
-  // Alpha channel defaults to 1. If opacity and alpha are both and < 1, their effects are multiplicative
-  const a = Math.round(opacity * color.a * 100) / 100;
-
-  const hex = ("#" +
-    ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()) as CSSHexColor;
-
-  return { hex, opacity: a };
-}
-
-/**
- * Convert color from Figma RGBA to rgba(#, #, #, #) CSS format
- *
- * @param color - The color to convert, including alpha channel
- * @param opacity - The opacity of the color, if not included in alpha channel
- * @returns The converted color
- **/
-export function formatRGBAColor(color: RGBA, opacity = 1): CSSRGBAColor {
-  const r = Math.round(color.r * 255);
-  const g = Math.round(color.g * 255);
-  const b = Math.round(color.b * 255);
-  // Alpha channel defaults to 1. If opacity and alpha are both and < 1, their effects are multiplicative
-  const a = Math.round(opacity * color.a * 100) / 100;
-
-  return `rgba(${r}, ${g}, ${b}, ${a})`;
-}
-
-/**
- * Generate a 6-character random variable ID
- * @param prefix - ID prefix
- * @returns A 6-character random ID string with prefix
- */
-export function generateVarId(prefix: string = "var"): StyleId {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-  let result = "";
-
-  for (let i = 0; i < 6; i++) {
-    const randomIndex = Math.floor(Math.random() * chars.length);
-    result += chars[randomIndex];
-  }
-
-  return `${prefix}_${result}` as StyleId;
 }
 
 /**
@@ -266,49 +183,55 @@ export function generateCSSShorthand(
 }
 
 /**
- * Convert a Figma paint (solid, image, gradient) to a SimplifiedFill
- * @param raw - The Figma paint to convert
- * @returns The converted SimplifiedFill
- */
-export function parsePaint(raw: Paint): SimplifiedFill {
-  if (raw.type === "IMAGE") {
-    return {
-      type: "IMAGE",
-      imageRef: raw.imageRef,
-      scaleMode: raw.scaleMode,
-    };
-  } else if (raw.type === "SOLID") {
-    // treat as SOLID
-    const { hex, opacity } = convertColor(raw.color!, raw.opacity);
-    if (opacity === 1) {
-      return hex;
-    } else {
-      return formatRGBAColor(raw.color!, opacity);
-    }
-  } else if (
-    ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"].includes(
-      raw.type,
-    )
-  ) {
-    // treat as GRADIENT_LINEAR
-    return {
-      type: raw.type,
-      gradientHandlePositions: raw.gradientHandlePositions,
-      gradientStops: raw.gradientStops.map(({ position, color }) => ({
-        position,
-        color: convertColor(color),
-      })),
-    };
-  } else {
-    throw new Error(`Unknown paint type: ${raw.type}`);
-  }
-}
-
-/**
  * Check if an element is visible
  * @param element - The item to check
  * @returns True if the item is visible, false otherwise
  */
 export function isVisible(element: { visible?: boolean }): boolean {
   return element.visible ?? true;
+}
+
+/**
+ * Rounds a number to two decimal places, suitable for pixel value processing.
+ * @param num The number to be rounded.
+ * @returns The rounded number with two decimal places.
+ * @throws TypeError If the input is not a valid number
+ */
+export function pixelRound(num: number): number {
+  if (isNaN(num)) {
+    throw new TypeError(`Input must be a valid number`);
+  }
+  return Number(Number(num).toFixed(2));
+}
+
+/**
+ * Compile-time exhaustiveness guard for discriminated unions.
+ *
+ * Place in the default branch of a switch over a union: the `value: never` parameter
+ * forces TS to error here if any union member was missed, and the `never` return type
+ * tells control-flow analysis that execution doesn't continue (so callers don't need a
+ * trailing return). Throws at runtime as a defense against type-system bypasses
+ * (`as`, JSON inputs, etc.) — should never actually fire in well-typed code.
+ */
+export function exhaustiveCheck(value: never): never {
+  throw new Error(`Unhandled discriminant: ${String(value)}`);
+}
+
+/**
+ * Serialize a value to JSON with sorted object keys so two equal-but-
+ * differently-ordered objects produce the same string. Used for cache keys
+ * and deep-equality checks where property order isn't a stable guarantee
+ * (e.g. partial TypeStyle entries from Figma's styleOverrideTable).
+ */
+export function stableStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const sorted: Record<string, unknown> = {};
+      for (const k of Object.keys(v as Record<string, unknown>).sort()) {
+        sorted[k] = (v as Record<string, unknown>)[k];
+      }
+      return sorted;
+    }
+    return v;
+  });
 }

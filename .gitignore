@@ -1,6 +1,7 @@
 # Dependencies
 node_modules
 .pnpm-store
+package-lock.json
 
 # Build output
 dist
@@ -36,3 +37,18 @@ test-output
 # OS
 .DS_Store
 Thumbs.db
+
+# mcp-publisher CLI tool files
+.mcpregistry*
+
+# Private planning / brainstorm / ideas workspace — version-controlled in a
+# separate private repo (FramelinkAI/mcp-docs) cloned to this path.
+/docs/
+
+# Local experiment scratchpad
+/trials/
+
+.mcp.json
+advisor-plans/
+.tk
+scripts/
